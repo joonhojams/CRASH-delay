@@ -36,7 +36,9 @@ class Learner:
         self.sde = get_sde(params['sde_type'], params['sde_kwargs'])
         self.ema_rate = params['ema_rate']
         self.train_set = train_set
+        self.train_dir = params['train_dirs']
         self.test_set = test_set
+        self.test_dir = params['test_dirs']
         self.optimizer = optimizer
         self.params = params
         self.scheduler = torch.optim.lr_scheduler.StepLR(
@@ -64,7 +66,8 @@ class Learner:
         return {
             "step": self.step,
             "model": {
-                k: v.cpu() if isinstance(v, torch.Tensor) else v
+                # k: v.cpu() if isinstance(v, torch.Tensor) else v
+                k: v.to("mps") if isinstance(v, torch.Tensor) else v
                 for k, v in model_state.items()
             },
             'ema_weights': self.ema_weights,
@@ -104,8 +107,8 @@ class Learner:
         device = next(self.model.parameters()).device
         while True:
             for features in (
-                tqdm(self.train_set,
-                     desc=f"Epoch {self.step // len(self.train_set)}")
+                tqdm(self.train_set.dataset,
+                     desc=f"Epoch {self.step // len(self.train_set.dataset)}")
                 if self.is_master
                 else self.train_set
             ):
@@ -126,7 +129,7 @@ class Learner:
                         self.test_set_evaluation()
                         self._write_test_summary(self.step)
 
-                    if self.step % (self.params['num_epochs_to_save'] * len(self.train_set)) == 10:
+                    if self.step % (self.params['num_epochs_to_save'] * len(self.train_set.dataset)) == 10:
                         self.save_to_checkpoint()
                 self.step += 1
 
@@ -134,16 +137,20 @@ class Learner:
         for param in self.model.parameters():
             param.grad = None
 
-        audio = features["audio"]
+        # audio = features["audio"].cuda()
+        audio = features["audio"].to("mps")
 
-        N, T = audio.shape
+        # N, T = audio.shape
+        N = (audio.shape) # torch.Size([audio_length]) (from params)
 
-        t = torch.rand(N, 1, device=audio.device)
-        t = (self.sde.t_max - self.sde.t_min) * t + self.sde_t.t_min
+        # t = torch.rand(N, device=audio.device)
+        t = torch.rand((N + (1,)), device=audio.device) #im not sure how correct this is
+
+        t = (self.sde.t_max - self.sde.t_min) * t + self.sde.t_min
         noise = torch.randn_like(audio)
         noisy_audio = self.sde.perturb(audio, t, noise)
         sigma = self.sde.sigma(t)
-        predicted = self.model(noisy_audio, sigma)
+        predicted = self.model(noisy_audio, sigma) #!!!!!!
         loss = self.loss_fn(noise, predicted)
 
         loss.backward()
@@ -154,11 +161,15 @@ class Learner:
             self.update_ema_weights()
 
         t_detach = t.clone().detach().cpu().numpy()
+        # t_detach = t.clone().detach().to("mps").numpy()
+        
         t_detach = np.reshape(t_detach, -1)
 
         vectorial_loss = self.v_loss(noise, predicted).detach()
 
         vectorial_loss = torch.mean(vectorial_loss, 1).cpu().numpy()
+        # vectorial_loss = torch.mean(vectorial_loss, 1).to("mps").numpy()
+
         vectorial_loss = np.reshape(vectorial_loss, -1)
 
         self.update_conditioned_loss(vectorial_loss, t_detach, True)
@@ -231,12 +242,16 @@ class Learner:
         with torch.no_grad():
             self.model.eval()
             for features in self.test_set:
-                audio = features["audio"].cuda()
+                # audio = features["audio"].cuda()
+                audio = features["audio"].to("mps")
 
-                N, T = audio.shape
+                # N, T = audio.shape
+                N = (audio.shape) # torch.Size([audio_length]) (from params)
 
-                t = torch.rand(N, 1, device=audio.device)
-                t = (self.sde.t_max - self.sde.t_min) * t + self.sde_t.t_min
+                # t = torch.rand(N, device=audio.device)
+                t = torch.rand(N, device="mps") #im not sure how correct this is
+
+                t = (self.sde.t_max - self.sde.t_min) * t + self.sde.t_min
                 noise = torch.randn_like(audio)
                 noisy_audio = self.sde.perturb(audio, t, noise)
                 sigma = self.sde.sigma(t)
@@ -245,8 +260,11 @@ class Learner:
                 vectorial_loss = self.v_loss(noise, predicted).detach()
 
                 vectorial_loss = torch.mean(vectorial_loss, 1).cpu().numpy()
+                # vectorial_loss = torch.mean(vectorial_loss, 1).to("mps").numpy()
+
                 vectorial_loss = np.reshape(vectorial_loss, -1)
                 t = t.cpu().numpy()
+                # t = t.to("mps").numpy()
                 t = np.reshape(t, -1)
                 self.update_conditioned_loss(
                     vectorial_loss, t, False)
@@ -264,7 +282,9 @@ def _train_impl(replica_id, model, train_set, test_set, params):
 
 
 def train(params):
-    model = UNet().cuda()
+    # model = UNet().cuda()
+    model = UNet().to("mps")
+
     train_set = dataset_from_path(params['train_dirs'], params)
     test_set = dataset_from_path(params['test_dirs'], params)
 
@@ -277,8 +297,11 @@ def train_distributed(replica_id, replica_count, port, params):
     torch.distributed.init_process_group(
         "nccl", rank=replica_id, world_size=replica_count
     )
-    device = torch.device("cuda", replica_id)
-    torch.cuda.set_device(device)
+    # device = torch.device("cuda", replica_id)
+    # device = torch.device("mps" if torch.backends.mps.is_available() else "cpu") #mps
+    device = torch.device("mps")
+    # torch.cuda.set_device(device)
+    torch.mps.set_device(device)
 
     model = UNet().to(device)
 

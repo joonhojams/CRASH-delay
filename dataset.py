@@ -3,8 +3,9 @@ import numpy as np
 import os
 import torch
 import torchaudio
-torchaudio.set_audio_backend("sox")
 
+backend = "sox_id"
+# torchaudio.set_audio_backend("sox") #deprecated method
 
 class AudioDataset(torch.utils.data.Dataset):
     def __init__(self, paths, params):

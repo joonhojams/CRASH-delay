@@ -3,6 +3,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from params import params
+
 
 class Conv1d(nn.Conv1d):
     def __init__(self, *args, **kwargs):
@@ -50,7 +52,17 @@ class RFF_MLP_Block(nn.Module):
               (shape: [B, 64], dtype: float32)
         """
         freqs = self.RFF_freq
-        freqs = freqs.to(device=torch.device("cuda"))
+        # freqs = freqs.to(device=torch.device("cuda"))
+        freqs = freqs.to("mps")
+        sigma = sigma.to("mps")
+        print(sigma.size())
+        print(sigma.device)
+        pool = nn.Linear(params["audio_length"], 32)
+        sigma = pool(sigma.to('mps'))
+        print(sigma.size())
+        print(freqs.size())
+        freqs = freqs.rot90()
+        print(freqs.size())
         table = 2 * np.pi * sigma * freqs
         table = torch.cat([torch.sin(table), torch.cos(table)], dim=1)
         return table

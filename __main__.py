@@ -1,6 +1,7 @@
 import os
 
-from torch.cuda import device_count
+# from torch.cuda import device_count
+from torch.mps import device_count
 from torch.multiprocessing import spawn
 
 from learner import train, train_distributed
