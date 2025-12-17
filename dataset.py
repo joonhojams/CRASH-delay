@@ -3,8 +3,8 @@ import numpy as np
 import os
 import torch
 import torchaudio
-torchaudio.set_audio_backend("sox")
 
+backend = "sox_id"
 
 class AudioDataset(torch.utils.data.Dataset):
     def __init__(self, paths, params):
@@ -19,7 +19,7 @@ class AudioDataset(torch.utils.data.Dataset):
 
     def __getitem__(self, idx):
         audio_filename = self.filenames[idx]
-        signal, _ = torchaudio.load(audio_filename)
+        signal, _ = torchaudio.load(uri=audio_filename, backend=backend)
         signal = signal[0, :self.audio_length]
         # renormalize the audio
         scaler = max(signal.max(), -signal.min())

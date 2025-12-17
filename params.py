@@ -1,8 +1,8 @@
 params = {
 
     # --- Data --- : provide lists of folders that contain .wav drums
-    'train_dirs': ['/home/simon/workspace/datasets/drums_preprocessed/train'],
-    'test_dirs': ['/home/simon/workspace/datasets/drums_preprocessed/test'],
+    'train_dirs': ['/Users/joonhochoi/Documents/CRASHtest'],
+    'test_dirs': ['/Users/joonhochoi/Documents/CRASHtest'],
     'audio_length': 21000,  # common length on which you train the audio, all the .wav files
     # must have this minimum length
 

@@ -36,7 +36,9 @@ class Learner:
         self.sde = get_sde(params['sde_type'], params['sde_kwargs'])
         self.ema_rate = params['ema_rate']
         self.train_set = train_set
+        self.train_dir = params['train_dirs']
         self.test_set = test_set
+        self.test_dir = params['test_dirs']
         self.optimizer = optimizer
         self.params = params
         self.scheduler = torch.optim.lr_scheduler.StepLR(
@@ -103,12 +105,15 @@ class Learner:
     def train(self):
         device = next(self.model.parameters()).device
         while True:
-            for features in (
-                tqdm(self.train_set,
-                     desc=f"Epoch {self.step // len(self.train_set)}")
-                if self.is_master
-                else self.train_set
-            ):
+            print(len(self.train_set.dataset))
+            # for features in (
+            #     tqdm(self.train_set,
+            #          desc=f"Epoch {self.step // len(self.train_set.dataset)}")
+            #     if self.is_master
+            #     else self.train_set
+            # ):
+            for features in self.train_set.dataset:
+                print("checkpoint1")
                 features = _nested_map(
                     features,
                     lambda x: x.to(device) if isinstance(
@@ -128,6 +133,7 @@ class Learner:
 
                     if self.step % (self.params['num_epochs_to_save'] * len(self.train_set)) == 10:
                         self.save_to_checkpoint()
+                print("step ++!")
                 self.step += 1
 
     def train_step(self, features):
@@ -135,16 +141,29 @@ class Learner:
             param.grad = None
 
         audio = features["audio"]
+        print("checkpoint 1.1")
 
-        N, T = audio.shape
+        # N = (tuple)(audio.shape) 
+        N = (audio.shape) # torch.Size([audio_length]) (from params)
 
-        t = torch.rand(N, 1, device=audio.device)
-        t = (self.sde.t_max - self.sde.t_min) * t + self.sde_t.t_min
+
+        # t = torch.rand(N, device=audio.device)
+        t = torch.rand((N + (1,)), device=audio.device)
+
+        t = (self.sde.t_max - self.sde.t_min) * t + self.sde.t_min
+        # print("checkpoint 1.1.1")
         noise = torch.randn_like(audio)
+        # print("checkpoint 1.1.2")
         noisy_audio = self.sde.perturb(audio, t, noise)
+        # print("checkpoint 1.1.3")
         sigma = self.sde.sigma(t)
+        # print("checkpoint 1.1.4")
         predicted = self.model(noisy_audio, sigma)
+        print("checkpoint 1.1.5")
         loss = self.loss_fn(noise, predicted)
+        print("checkpoint 1.1.6")
+
+        print("checkpoint 1.2")
 
         loss.backward()
         self.grad_norm = nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
@@ -153,18 +172,29 @@ class Learner:
         if self.is_master:
             self.update_ema_weights()
 
+        print("checkpoint 1.3")
+
         t_detach = t.clone().detach().cpu().numpy()
         t_detach = np.reshape(t_detach, -1)
 
+        print("checkpoint 1.4")
+
         vectorial_loss = self.v_loss(noise, predicted).detach()
+
+        print("checkpoint 1.5")
 
         vectorial_loss = torch.mean(vectorial_loss, 1).cpu().numpy()
         vectorial_loss = np.reshape(vectorial_loss, -1)
 
+        print("checkpoint 1.6")
+
         self.update_conditioned_loss(vectorial_loss, t_detach, True)
+
+        print("checkpoint 1.7")
 
         self.cum_grad_norms += self.grad_norm
 
+        print("training step done!")
         return loss
 
     def _write_summary(self, step):
@@ -231,7 +261,8 @@ class Learner:
         with torch.no_grad():
             self.model.eval()
             for features in self.test_set:
-                audio = features["audio"].cuda()
+                # audio = features["audio"].cuda()
+                audio = features["audio"]
 
                 N, T = audio.shape
 
@@ -259,15 +290,15 @@ def _train_impl(replica_id, model, train_set, test_set, params):
         params['model_dir'], model, train_set, test_set, opt, params
     )
     learner.is_master = replica_id == 0
-    learner.restore_from_checkpoint(params['checkpoint_id'])
+    # learner.restore_from_checkpoint(params['checkpoint_id'])
     learner.train()
 
 
 def train(params):
-    model = UNet().cuda()
+    # model = UNet().cuda()
+    model = UNet()
     train_set = dataset_from_path(params['train_dirs'], params)
     test_set = dataset_from_path(params['test_dirs'], params)
-
     _train_impl(0, model, train_set, test_set, params)
 
 
@@ -277,8 +308,9 @@ def train_distributed(replica_id, replica_count, port, params):
     torch.distributed.init_process_group(
         "nccl", rank=replica_id, world_size=replica_count
     )
-    device = torch.device("cuda", replica_id)
-    torch.cuda.set_device(device)
+    # device = torch.device("cuda", replica_id) -> requires GPU
+    # torch.cuda.set_device(device)
+    device = torch.device("cpu")
 
     model = UNet().to(device)
 
